@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Tracefold · Thread inspector</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 1120px;
+      padding: 4vw;
+      color: #eeeefa;
+      background: #101216;
+      font: 15px/1.5 system-ui;
+    }
+    nav,
+    section,
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    nav {
+      border-bottom: 1px solid #30353d;
+      padding-bottom: 22px;
+      font: bold 22px system-ui;
+    }
+    i {
+      color: #b5fb91;
+      font-style: normal;
+    }
+    small,
+    label,
+    th {
+      font: 12px monospace;
+      letter-spacing: 1px;
+      color: #b5bec9;
+    }
+    h1 {
+      font: 500 clamp(36px, 6vw, 68px)/1 system-ui;
+      letter-spacing: -0.06em;
+      margin: 38px 0 14px;
+    }
+    p {
+      color: #adb7c5;
+    }
+    button,
+    select {
+      background: #242932;
+      color: white;
+      border: 1px solid #363d46;
+      border-radius: 7px;
+      padding: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover {
+      border-color: #bcfd9b;
+    }
+    #open {
+      color: #162119;
+      background: #b5fb91;
+    }
+    section {
+      margin: 24px 0;
+      background: #1a1d23;
+      border: 1px solid #333841;
+      padding: 24px;
+      border-radius: 14px;
+    }
+    section div {
+      flex: 1;
+      min-width: 120px;
+    }
+    b {
+      display: block;
+      font: 500 30px monospace;
+      margin-top: 6px;
+    }
+    canvas {
+      width: 100%;
+      height: 140px;
+      display: block;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: right;
+      font: 14px monospace;
+    }
+    td,
+    th {
+      padding: 13px 4px;
+      border-bottom: 1px solid #30353d;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    td:last-child {
+      color: #ffc085;
+    }
+    h2 {
+      font-size: 19px;
+      margin: 30px 0 12px;
+    }
+    #error {
+      color: #ffa98b;
+    }
+    input {
+      accent-color: #b5fb91;
+    }
+    footer {
+      margin: 30px 0;
+      color: #99a6b4;
+    }
+  </style>
+  <nav>
+    <span><i>▥</i> tracefold</span><small>LOCAL TRACE INSPECTOR</small>
+  </nav>
+  <header>
+    <div>
+      <h1>Where time went.</h1>
+      <p>Drop a Chrome JSON trace here or explore the sample.</p>
+    </div>
+    <div>
+      <button id="demo">Sample</button> <button id="open">Open trace ↗</button
+      ><input hidden type="file" accept=".json" id="file" />
+    </div>
+  </header>
+  <p id="error" role="alert"></p>
+  <header>
+    <small id="source"></small
+    ><select id="thread" aria-label="Process and thread"></select>
+  </header>
+  <section id="stats"></section>
+  <header>
+    <h2>Recorded activity</h2>
+    <small
+      >BUSY TIME PER BIN &nbsp; <i>■ ≤50 ms spans</i> &nbsp;
+      <span style="color: #ffc085">■ longer spans</span></small
+    >
+  </header>
+  <canvas
+    id="plot"
+    aria-label="Occupied time across 100 equal time bins"
+  ></canvas>
+  <header><small>0 ms</small><small id="duration"></small></header>
+  <header>
+    <h2>Longest spans</h2>
+    <label><input type="checkbox" id="filter" /> Over 50 ms only</label>
+  </header>
+  <table>
+    <thead>
+      <tr>
+        <th>FIRST EVENT</th>
+        <th>START</th>
+        <th>LENGTH</th>
+        <th>OVER 50</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <footer>
+    Times in ms from thread start. Overlapping events count once. The first
+    event labels the span and may cover only part of it. The 50 ms comparison is
+    a diagnostic, not a browser performance score.
+  </footer>
+  <script src="trace.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let data,
+      serial = 0;
+    function sample() {
+      serial++;
+      let t = 0;
+      const events = [];
+      for (let i = 0; i < 91; i++) {
+        const dur =
+          ([126, 88, 73, 58, 94][[9, 21, 46, 63, 81].indexOf(i)] ||
+            6 + ((i * 23) % 33)) * 1000;
+        events.push(
+          {
+            ph: "X",
+            name: ["RunTask", "Layout", "FunctionCall", "Paint"][i % 4],
+            pid: 42,
+            tid: 7,
+            ts: t,
+            dur,
+          },
+          { ph: "X", name: "Worker", pid: 42, tid: 8, ts: t, dur: 3000 },
+        );
+        t += dur + 9000 + (i % 7) * 4000;
+      }
+      load(events, "Synthetic sample");
+    }
+    function load(raw, name) {
+      data = analyze(raw);
+      $("thread").replaceChildren(
+        ...data.threads.map((r, i) => new Option("PID / TID   " + r.id, i)),
+      );
+      $("source").textContent = name + " · " + data.ignored + " ignored";
+      $("error").textContent = "";
+      render();
+    }
+    function render() {
+      const r = data.threads[+$("thread").value];
+      $("stats").innerHTML = [
+        ["EVENTS", r.count],
+        ["OCCUPIED", r.busy.toFixed(1) + " ms"],
+        ["LONG SPANS", r.long],
+        ["EXCESS", r.excess.toFixed(1) + " ms"],
+      ]
+        .map(([a, b]) => "<div><small>" + a + "</small><b>" + b + "</b></div>")
+        .join("");
+      $("duration").textContent = (r.end - r.start).toFixed(1) + " ms";
+      const c = $("plot"),
+        x = c.getContext("2d");
+      c.width = Math.max(300, c.clientWidth * 2);
+      c.height = 280;
+      const step = (r.end - r.start) / 100;
+      for (let i = 0, j = 0; i < 100; i++) {
+        const a = r.start + i * step,
+          b = a + step;
+        while (r.spans[j]?.end <= a) j++;
+        let y = 0;
+        for (let k = j; k < r.spans.length && r.spans[k].start < b; k++) {
+          const s = r.spans[k],
+            h = ((Math.min(b, s.end) - Math.max(a, s.start)) / step) * 260;
+          x.fillStyle = s.duration > 50 ? "#ffc085" : "#b5fb91";
+          x.fillRect(
+            (i * c.width) / 100,
+            280 - y - h,
+            (c.width / 100) * 0.76,
+            h,
+          );
+          y += h;
+        }
+      }
+      $("rows").replaceChildren();
+      for (const s of r.spans
+        .filter((s) => !$("filter").checked || s.duration > 50)
+        .sort((a, b) => b.duration - a.duration)
+        .slice(0, 10)) {
+        const row = $("rows").insertRow();
+        for (const v of [
+          s.name,
+          (s.start - r.start).toFixed(2),
+          s.duration.toFixed(2),
+          Math.max(0, s.duration - 50).toFixed(2),
+        ])
+          row.insertCell().textContent = v;
+      }
+      if (!$("rows").children.length)
+        $("rows").insertRow().insertCell().textContent = "No long spans";
+    }
+    async function read(f) {
+      if (!f) return;
+      const id = ++serial;
+      try {
+        if (f.size > 25000000) throw Error("Use a JSON file under 25 MB.");
+        const raw = await f.text();
+        if (id === serial) load(JSON.parse(raw), f.name);
+      } catch (e) {
+        if (id === serial)
+          $("error").textContent =
+            (e instanceof SyntaxError ? "Invalid JSON." : e.message) +
+            " Previous trace still displayed.";
+      }
+    }
+    $("demo").onclick = sample;
+    $("open").onclick = () => $("file").click();
+    $("file").onchange = (e) => {
+      read(e.target.files[0]);
+      e.target.value = "";
+    };
+    $("thread").onchange = $("filter").onchange = render;
+    ondragover = (e) => e.preventDefault();
+    ondrop = (e) => {
+      e.preventDefault();
+      read(e.dataTransfer.files[0]);
+    };
+    sample();
+  </script>
+</html>
